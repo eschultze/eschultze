@@ -1,12 +1,12 @@
-name: Update README cards
+name: Update README card
 
 on:
   schedule:
-    - cron: "0 0 * * *" # daily at midnight UTC
+    - cron: "0 6 * * *" # daily, 06:00 UTC
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [".github/workflows/readme-stats.yml"]
+    paths: ["scripts/generate-card.mjs", ".github/workflows/readme-stats.yml"]
 
 jobs:
   build:
@@ -16,18 +16,19 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Generate stats card
-        uses: stats-organization/github-readme-stats-action@v2
+      - uses: actions/setup-node@v4
         with:
-          card: stats
-          options: username=${{ github.repository_owner }}&show_icons=true&theme=dracula
-          path: profile/stats.svg
-          token: ${{ secrets.GITHUB_TOKEN }}
+          node-version: 22
 
-      - name: Commit cards
+      - name: Generate card
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/generate-card.mjs
+
+      - name: Commit card
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add profile/*.svg
-          git commit -m "Update README cards" || exit 0
+          git commit -m "Update README card" || exit 0
           git push
