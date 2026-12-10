@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 // Builds profile/card-dark.svg and profile/card-light.svg from the GitHub GraphQL API.
-// Needs GH_TOKEN: a PAT with `repo` and `read:user` so private work is counted.
-// Only totals and language percentages are written; never repo names.
+// Uses only public data: the Actions GITHUB_TOKEN is enough (GH_TOKEN env, USERNAME env).
+// The contribution calendar includes private-repo activity as anonymous counts when
+// "Private contributions" is enabled on the profile. Languages and stars are public repos only.
 
 import { mkdir, writeFile } from "node:fs/promises";
 
 const TOKEN = process.env.GH_TOKEN;
 const OUT_DIR = process.env.OUT_DIR ?? "profile";
-if (!TOKEN) {
-  console.error("GH_TOKEN is not set");
+const USERNAME = process.env.USERNAME_OVERRIDE ?? process.env.GITHUB_REPOSITORY_OWNER;
+if (!TOKEN || !USERNAME) {
+  console.error("GH_TOKEN and GITHUB_REPOSITORY_OWNER (or USERNAME_OVERRIDE) must be set");
   process.exit(1);
 }
 
@@ -26,27 +28,25 @@ async function gql(query, variables = {}) {
 // ---------- data ----------
 
 const profile = (
-  await gql(`{
-    viewer {
+  await gql(`query($login: String!) {
+    user(login: $login) {
       login name
-      pullRequests { totalCount }
-      merged: pullRequests(states: MERGED) { totalCount }
       contributionsCollection {
         restrictedContributionsCount
         contributionCalendar { totalContributions weeks { contributionDays { date contributionCount weekday } } }
       }
     }
-  }`)
-).viewer;
+  }`, { login: USERNAME })
+).user;
 
 const repos = [];
 for (let after = null; ; ) {
   const page = (
     await gql(
-      `query($after: String) {
-        viewer {
-          repositories(first: 100, after: $after, isFork: false,
-                       ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]) {
+      `query($login: String!, $after: String) {
+        user(login: $login) {
+          repositories(first: 100, after: $after, isFork: false, privacy: PUBLIC,
+                       ownerAffiliations: [OWNER]) {
             pageInfo { hasNextPage endCursor }
             nodes {
               stargazerCount owner { login }
@@ -55,16 +55,15 @@ for (let after = null; ; ) {
           }
         }
       }`,
-      { after },
+      { login: USERNAME, after },
     )
-  ).viewer.repositories;
+  ).user.repositories;
   repos.push(...page.nodes);
   if (!page.pageInfo.hasNextPage) break;
   after = page.pageInfo.endCursor;
 }
 
-const ownRepos = repos.filter((r) => r.owner.login === profile.login);
-const stars = ownRepos
+const stars = repos
   .reduce((sum, r) => sum + r.stargazerCount, 0);
 
 const langTotals = new Map();
@@ -103,6 +102,7 @@ for (let i = days.length - 1; i >= 0; i--) {
   else break;
 }
 const activeDays = days.filter((d) => d.contributionCount > 0).length;
+const bestDay = Math.max(0, ...days.map((d) => d.contributionCount));
 
 // ---------- render ----------
 
@@ -148,10 +148,10 @@ function render(t) {
 
   // stat tiles
   const tiles = [
-    { value: fmt(total), label: "contributions", sub: privateCount ? `${fmt(privateCount)} in private repos` : `${activeDays} active days` },
-    { value: fmt(profile.pullRequests.totalCount), label: "pull requests", sub: `${fmt(profile.merged.totalCount)} merged` },
+    { value: fmt(total), label: "contributions", sub: privateCount ? `${fmt(privateCount)} in private repos` : "public and private" },
+    { value: fmt(activeDays), label: "active days", sub: `best day: ${bestDay}` },
     { value: `${current}d`, label: "current streak", sub: `longest ${longest}d` },
-    { value: fmt(stars), label: "stars earned", sub: `across ${ownRepos.length} repos` },
+    { value: fmt(stars), label: "stars earned", sub: `across ${repos.length} public repos` },
   ];
   const gap = 12;
   const tileW = (W - 2 * PAD - gap * (tiles.length - 1)) / tiles.length;
@@ -200,7 +200,7 @@ function render(t) {
   y += cell + 22;
 
   // languages
-  out.push(`<text x="${PAD}" y="${y}" class="label">languages</text>`);
+  out.push(`<text x="${PAD}" y="${y}" class="label">languages <tspan class="small">· public repos</tspan></text>`);
   y += 12;
   const barW = W - 2 * PAD;
   out.push(`<clipPath id="bar"><rect x="${PAD}" y="${y}" width="${barW}" height="8" rx="4"/></clipPath><g clip-path="url(#bar)">`);
@@ -247,6 +247,5 @@ for (const [name, theme] of Object.entries(THEMES)) {
   await writeFile(`${OUT_DIR}/card-${name}.svg`, render(theme));
 }
 console.log(
-  `contributions=${total} private=${privateCount} prs=${profile.pullRequests.totalCount} ` +
-    `merged=${profile.merged.totalCount} stars=${stars} streak=${current}/${longest} repos=${repos.length}`,
+  `contributions=${total} private=${privateCount} active=${activeDays} stars=${stars} streak=${current}/${longest} repos=${repos.length}`,
 );

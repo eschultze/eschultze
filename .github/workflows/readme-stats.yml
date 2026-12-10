@@ -22,14 +22,8 @@ jobs:
 
       - name: Generate card
         env:
-          # PAT with `repo` + `read:user` (authorize it for SSO orgs to include employer repos)
-          GH_TOKEN: ${{ secrets.STATS_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::Add a STATS_TOKEN repository secret (PAT with repo + read:user scopes)"
-            exit 1
-          fi
-          node scripts/generate-card.mjs
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/generate-card.mjs
 
       - name: Commit card
         run: |
